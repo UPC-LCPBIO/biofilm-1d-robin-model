@@ -45,6 +45,7 @@ const CFG = (
         (
             name = :open_flow,
             label = "open-flow/high-Re baseline",
+            eta = parse(Float64, get(ENV, "BIOFILM_ETA_OPEN", "1.0")),
 
             # Biofilm-domain/reaction-transfer parameters.
             Ktilde = 2.857142857142857,
@@ -85,6 +86,7 @@ const CFG = (
         (
             name = :microfluidic_effective,
             label = "microfluidic-effective low-Re configuration",
+            eta = parse(Float64, get(ENV, "BIOFILM_ETA_MICRO", "1.0")),
 
             # Biofilm-domain/reaction-transfer parameters.
             Ktilde = 2.0,
@@ -133,9 +135,8 @@ const CFG = (
         ),
     ),
 
-    # Final setting used for Result 4: nutrient transfer depends on Re, antibiotic
-    # is imposed at the biofilm surface to isolate transport-detachment competition.
-    mode = :nutrient_only,
+    # Select the legacy nutrient-only or coupled-antibiotic Robin assignment.
+    mode = Symbol(get(ENV, "BIOFILM_RE4_MODE", "nutrient_only")),
 )
 
 # ------------------------------------------------------------------------------
@@ -514,7 +515,15 @@ safe_mean(v::Vector{Float64}) = isempty(v) ? NaN : sum(v) / length(v)
 # ------------------------------------------------------------------------------
 # Output folder and CSV headers
 # ------------------------------------------------------------------------------
-OUTDIR = joinpath(REPO_ROOT, "results", "raw", "result_4_stress_detachment")
+CFG.mode in (:nutrient_only, :fully_coupled) || error("Invalid BIOFILM_RE4_MODE")
+for pset in CFG.parameter_sets
+    isfinite(pset.eta) && pset.eta > 0 || error("eta must be finite and positive")
+end
+output_name = CFG.mode === :fully_coupled ?
+    @sprintf("result_4_stress_detachment_eta_open_%g_micro_%g",
+        CFG.parameter_sets[1].eta, CFG.parameter_sets[2].eta) :
+    "result_4_stress_detachment"
+OUTDIR = joinpath(REPO_ROOT, "results", "raw", output_name)
 if isdir(OUTDIR)
     rm(OUTDIR; recursive=true, force=true)
 end
@@ -523,6 +532,10 @@ mkpath(OUTDIR)
 summary_csv = joinpath(OUTDIR, "re_stress_coupled_parameter_sets_summary.csv")
 figure_csv  = joinpath(OUTDIR, "re_stress_coupled_parameter_sets_figure_ready.csv")
 mapping_csv = joinpath(OUTDIR, "re_stress_coupled_parameter_sets_mapping.csv")
+transfer_csv = joinpath(OUTDIR, "re_stress_transfer_settings.csv")
+open(transfer_csv, "w") do io
+    println(io, "scenario,Da,Re,mode,eta,Bi_C,Bi_A")
+end
 
 open(summary_csv, "w") do io
     println(
@@ -595,7 +608,7 @@ end
 # ------------------------------------------------------------------------------
 @printf("\n=== Reynolds-coupled stress-based detachment sweep v2 ===\n")
 @printf("mode = %s | antibiotic active\n", String(CFG.mode))
-@printf("law: k_d(Re,L) = k_d,max * [sigma_eff(Re,L)/sigma_eff,ref]^q\n")
+@printf("law: k_d(Re,L) = k_d,max * min(1,sigma_eff(Re,L)/sigma_eff,ref)^q\n")
 @printf("stress normalization = %s\n", String(CFG.stress_normalization))
 @printf("chosen values: k_d,max = %.5f | q = %.3f\n", CFG.kdmax, CFG.q_stress)
 
@@ -608,6 +621,11 @@ for pset in CFG.parameter_sets, Da in pset.Da_values
     for Re in pset.Re_values
         map = maps[(pset.name, Re)]
         BiC = map.Bi
+        BiA = CFG.mode === :fully_coupled ? pset.eta * BiC : 0.0
+        open(transfer_csv, "a") do io
+            append_csv_row(io, (String(pset.name), Da, Re, String(CFG.mode),
+                pset.eta, BiC, BiA))
+        end
         kd_callback = make_kd_callback(Re, pset, sigma_norm)
         clean = clean_stress_pset(Re, pset)
 
@@ -643,12 +661,13 @@ for pset in CFG.parameter_sets, Da in pset.Da_values
             live_frac0 = CFG.live_frac0,
             Lmin = CFG.Lmin,
 
-            # Nutrient-only Reynolds coupling, antibiotic active.
+            # Reynolds-dependent transfer; antibiotic Robin in the coupled case.
             C_top_bc = :robin,
             C_top_robin_Bi = BiC,
             C_top_robin_ref = 1.0,
 
-            A_top_bc = :dirichlet,
+            A_top_bc = CFG.mode === :fully_coupled ? :robin : :dirichlet,
+            A_top_robin_Bi = BiA,
             A_top = 0.0,
             A_step_time = CFG.tstart,
             A_step_value = CFG.A0,
@@ -822,7 +841,7 @@ for pset in CFG.parameter_sets, Da in pset.Da_values
         println(io, "sigma_eff_norm = $(sigma_norm)")
         println(io, "k_d,max = $(CFG.kdmax)")
         println(io, "q = $(CFG.q_stress)")
-        println(io, "law: k_d(Re,L) = k_d,max * [sigma_eff(Re,L)/sigma_eff,ref]^q")
+        println(io, "law: k_d(Re,L) = k_d,max * min(1,sigma_eff(Re,L)/sigma_eff,ref)^q")
         println(io, "")
         println(io, "Trend for L(T)/L(0):     " * Ltrend)
         println(io, "Trend for Phi(T)/Phi(0): " * Ptrend)
@@ -885,7 +904,7 @@ open(meta_file, "w") do io
     println(io, "  amplification factor (1 - phi_c)^(-2).")
     println(io, "")
     println(io, "Chosen setup:")
-    println(io, "  mode = nutrient_only")
+    println(io, "  mode = $(CFG.mode)")
     println(io, "  antibiotic remains active")
     println(io, "  A0 = $(CFG.A0)")
     println(io, "")
@@ -908,6 +927,7 @@ open(meta_file, "w") do io
         println(io, "    Ktilde = $(pset.Ktilde)")
         println(io, "    alpha_o = $(pset.alpha_o)")
         println(io, "    Sc_C = $(pset.Sc_C)")
+        println(io, "    eta = $(pset.eta)")
         println(io, "    hb_over_lc = $(pset.hb_over_lc)")
         println(io, "    Da values = " * join(string.(pset.Da_values), ", "))
         println(io, "    Re values = " * join(string.(pset.Re_values), ", "))
@@ -924,6 +944,7 @@ open(meta_file, "w") do io
     println(io, "  re_stress_coupled_parameter_sets_summary.csv")
     println(io, "  re_stress_coupled_parameter_sets_figure_ready.csv")
     println(io, "  re_stress_coupled_parameter_sets_mapping.csv")
+    println(io, "  re_stress_transfer_settings.csv")
     println(io, "  one trend report per scenario and Da")
 end
 

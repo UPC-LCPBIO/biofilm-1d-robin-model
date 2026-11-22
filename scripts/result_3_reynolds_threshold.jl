@@ -39,6 +39,7 @@ const CFG = (
         (
             name = :open_flow,
             label = "open-flow/high-Re baseline",
+            eta = parse(Float64, get(ENV, "BIOFILM_ETA_OPEN", "1.0")),
             Ktilde = 2.857142857142857,
             alpha_o = 1.1111111111111112,
             Sc_C = 1000.0,
@@ -51,6 +52,7 @@ const CFG = (
         (
             name = :microfluidic_effective,
             label = "microfluidic-effective low-Re configuration",
+            eta = parse(Float64, get(ENV, "BIOFILM_ETA_MICRO", "1.0")),
             Ktilde = 2.0,
             alpha_o = 3.3333333333333335,
             Sc_C = 1000.0,
@@ -193,7 +195,7 @@ function evaluate_case(
 )
     map = bi_from_re_pset(Re, pset)
     Bi_C = map.Bi
-    Bi_A = (mode === :fully_coupled) ? map.Bi : 0.0
+    Bi_A = (mode === :fully_coupled) ? pset.eta * map.Bi : 0.0
 
     A_TOP_BC = if mode === :nutrient_only
         :dirichlet
@@ -450,6 +452,7 @@ function write_config(path::String)
             println(io, "    Ktilde = $(pset.Ktilde)")
             println(io, "    alpha_o = $(pset.alpha_o)")
             println(io, "    Sc_C = $(pset.Sc_C)")
+            println(io, "    eta = $(pset.eta)")
             println(io, "    hb_over_lc = $(pset.hb_over_lc)")
             println(io, "    Da_values = $(collect(pset.Da_values))")
             println(io, "    Re_values = $(collect(pset.Re_values))")
@@ -477,7 +480,12 @@ function append_eval_rows!(evals_csv::String, rows)
 end
 
 function main()
-    outdir = joinpath(REPO_ROOT, "results", "raw", "result_3_reynolds_threshold")
+    for pset in CFG.parameter_sets
+        isfinite(pset.eta) && pset.eta > 0 || error("eta must be finite and positive")
+    end
+    outdir = joinpath(REPO_ROOT, "results", "raw",
+        @sprintf("result_3_reynolds_threshold_eta_open_%g_micro_%g",
+            CFG.parameter_sets[1].eta, CFG.parameter_sets[2].eta))
     if isdir(outdir)
         rm(outdir; recursive=true, force=true)
     end
@@ -574,7 +582,7 @@ function main()
 
         map = bi_from_re_pset(Re, pset)
         Bi_C = map.Bi
-        Bi_A = (mode === :fully_coupled) ? map.Bi : 0.0
+        Bi_A = (mode === :fully_coupled) ? pset.eta * map.Bi : 0.0
 
         open(surface_csv, "a") do io
             println(
