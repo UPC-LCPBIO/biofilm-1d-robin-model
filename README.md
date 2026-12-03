@@ -10,14 +10,8 @@ The model describes nutrient transport, antibiotic transport, live-biomass dynam
 biofilm-1d-robin-model/
 ├── Project.toml
 ├── README.md
-├── scripts/
-│   ├── reproduce_paper.jl
-│   ├── result_1_nutrient_transfer.jl
-│   ├── result_1_asymptotic_profiles.jl
-│   ├── result_2_transfer_regime_map.jl
-│   ├── result_3_reynolds_threshold.jl
-│   └── result_4_stress_detachment.jl
-├── src/
+├── REPRODUCIBILITY.md          # result -> script -> CSV map and run times
+├── src/                        # model and solver (package BiofilmRobinModel)
 │   ├── BiofilmRobinModel.jl
 │   ├── parameters.jl
 │   ├── grid.jl
@@ -27,20 +21,34 @@ biofilm-1d-robin-model/
 │   ├── hydrodynamics.jl
 │   ├── solver.jl
 │   └── campaigns.jl
+├── scripts/
+│   ├── reproduce_paper.jl      # entry point
+│   ├── result_1_nutrient_transfer.jl
+│   ├── result_1_asymptotic_profiles.jl
+│   ├── result_2_transfer_regime_map.jl
+│   ├── result_3_reynolds_threshold.jl
+│   ├── result_4_stress_detachment.jl
+│   ├── common/                 # shared paper configuration and campaign driver
+│   │   ├── PaperCampaign.jl
+│   │   └── PaperCommon.jl
+│   ├── supplementary/          # supplementary-material campaigns
+│   └── tools/
+│       └── export_figure_data.py
 └── test/
-    ├── runtests.jl
-    ├── test_conservation.jl
-    ├── test_boundary_conditions.jl
-    ├── test_moving_boundary.jl
-    ├── test_regression.jl
-    └── test_convergence.jl
 ```
 
-The package is loaded as `using BiofilmRobinModel`. Numerical integration is
-implemented once in `src/solver.jl`; the paper scripts configure the model and
-write experiment-specific diagnostics.
+The package is loaded as `using BiofilmRobinModel`; `run_case` in `src/solver.jl`
+integrates the model. The paper campaigns use `simulate` in
+`scripts/common/PaperCampaign.jl`, an instrumented copy of the same time loop
+built from the package step functions that adds observation times, budget
+terms, first-hitting times and the generalised erosion exponent. Its numerical
+equivalence with `run_case` is part of the test suite. The Reynolds-number
+closures used in the paper (transfer, wall stress, detachment) and the
+dimensional reconstruction of the Stewart-informed reference are defined in
+`scripts/common/`. `src/hydrodynamics.jl` and `src/campaigns.jl` contain generic
+helpers with a different normalisation and are not used by the paper scripts.
 
-The `results/` directory is intentionally empty in the repository. The scripts create the required output folders when they are executed.
+The `results/` directory is not tracked. The scripts create the required output folders when they are executed.
 
 ## Model summary
 
@@ -149,100 +157,81 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 The tests cover discrete conservation, moving-mesh geometric consistency,
-boundary conditions, the output interface and diffusion-grid refinement.
-For research figures, perform additional timestep and grid-refinement checks
-for the specific regimes being reported.
+boundary conditions, the output interface, diffusion-grid refinement, the
+equivalence between `simulate` and `run_case` (including the erosion exponents
+m = 1, 2, 3), the dimensional reconstruction, the stress and detachment
+closures, and resumable campaigns.
 
-## Computational results
+## Installation
 
-The repository contains one Julia script per main result.
-
-### Result 1: nutrient-transfer mechanism
-
-```bash
-julia --project=. scripts/result_1_nutrient_transfer.jl
-julia --project=. scripts/result_1_asymptotic_profiles.jl
-```
-
-This fixed-thickness study varies the nutrient Biot number while keeping the antibiotic forcing fixed. It generates time-series and profile CSV files under
-
-```text
-results/raw/result_1_nutrient_transfer/
-```
-
-### Result 2: $(Bi,\tilde A_0)$ regime map
+The code uses only Julia standard-library packages listed in `Project.toml`
+(Julia 1.10 or later). The figure-data exporter uses Python 3 without extra packages.
 
 ```bash
-julia --project=. scripts/result_2_transfer_regime_map.jl
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
-This fixed-thickness sweep computes the post-treatment response index
+## Reproducing the results
 
-$$
-\mathcal R=\frac{\Phi(\tilde T)}{\Phi(\tilde t_{\mathrm{start}})}
-$$
-
-over the external-transfer and antibiotic-dose parameter space. The output is written to
-
-```text
-results/raw/result_2_regime_map/
-```
-
-### Result 3: Reynolds-dependent antibiotic thresholds
+Run everything (simulations and figure-data export) with:
 
 ```bash
-julia --project=. scripts/result_3_reynolds_threshold.jl
+julia -t 16 --project=. scripts/reproduce_paper.jl
 ```
 
-This fixed-thickness study maps Reynolds-dependent transfer into critical antibiotic thresholds. It performs repeated bracket-and-bisection searches for the neutral condition $\mathcal R=1$, so the full sweep can be computationally expensive.
-
-The output is written to
-
-```text
-results/raw/result_3_reynolds_threshold/
-```
-
-### Result 4: stress-based detachment response
+The thread count given with `-t` is passed to every script. Groups or single
+scripts can be selected:
 
 ```bash
-julia --project=. scripts/result_4_stress_detachment.jl
+julia -t 16 --project=. scripts/reproduce_paper.jl --group main
+julia -t 16 --project=. scripts/reproduce_paper.jl --group supplementary
+julia -t 16 --project=. scripts/reproduce_paper.jl --group result_3
+julia -t 16 --project=. scripts/reproduce_paper.jl --group time_to_reduction
+julia --project=. scripts/reproduce_paper.jl --list
 ```
 
-This study activates the moving-boundary equation and the stress-based detachment closure. The output is written to
+Each script can also be run directly, for example
+`julia -t 16 --project=. scripts/result_4_stress_detachment.jl`, followed by
+`python3 scripts/tools/export_figure_data.py`.
 
-```text
-results/raw/result_4_stress_detachment/
-```
+**Outputs.** Results 1 and 2 write to `results/raw/`; all other campaigns write
+to `results/paper/<main|supplementary>/<study>/full/`. The exporter reshapes the
+completed campaigns into the CSV files read by the figures and tables,
+`results/paper/figure_data/Figures/<figure>_data/`.
 
-## Full reproduction command
+**Long campaigns and resuming.** Campaigns store every finished case in
+`<name>.csv.partial` while running. If a run is interrupted, rerunning the same
+command skips the stored cases. The final `<name>.csv` is written only when all
+cases are complete, so an incomplete campaign never appears as a result and is
+never exported. A completed campaign keeps its job log (`<name>.csv.jobs`) and
+is reused, not recomputed, when its script runs again; delete the study folder
+under `results/` to force recomputation (for example after changing the code).
+The short scripts that write to `results/raw/` (Result 1 and the Result 2 map)
+are always recomputed. Run times are listed in
+`REPRODUCIBILITY.md`.
 
-To run all Julia result scripts in sequence:
+**Partial runs.** `PAPER_RE_LIMIT=n` keeps the resolution, time step and all
+parameters but runs only the first n Reynolds numbers; the output goes to
+`re_limit_<n>/` folders and is exported to `results/paper/figure_data_re_limit_<n>/`.
+`PAPER_PROBE=1` is a reduced-resolution smoke test of the pipeline; its output
+(`probe/`) must not be used as scientific data.
 
-```bash
-julia --project=. scripts/reproduce_paper.jl
-```
+## Configurations
 
-The full workflow can take a long time, mainly because Result 3 performs many threshold searches. For routine checks, it is preferable to run individual result scripts.
+| Result | Configuration |
+|---|---|
+| 1 Nutrient transfer and metabolic activation | Fixed thickness, Λ = 0.2, Da = 180, Π = 54, Bi_C ∈ {0.1, 1, 30}, antibiotic Dirichlet A0 = 0.11 |
+| 2 Growth–killing transition | Fixed thickness, Λ = 0.2, Da = 180, Π = 21, Bi_A = Bi_C = Bi; neutral contour R = 1 and φ_ℓ > 1 admissibility check |
+| 3 Reynolds-dependent thresholds | Fixed thickness, Λ = 0.2, Sc_C = 1000, Bi_A = η Bi_C(Re) with η = 1, transport-derived η, 0.4, 1.6, and the Dirichlet limit; Stewart-informed pairs; loading law F0(x) |
+| 4 Transport–detachment competition | Moving boundary, Stewart-informed open flow: Da = 180, Λ = 3.217×10⁻⁴, η = 0.369, Sc_C = 400, k_d,max/Λ = 0.0311, L_c = 7.46 cm, q = 0.5, m = 2 |
 
-## Fixed-thickness versus moving-boundary configuration
-
-The intended configuration is:
-
-```text
-Result 1 -> fixed thickness
-Result 2 -> fixed thickness
-Result 3 -> fixed thickness
-Result 4 -> moving boundary with stress-based detachment
-```
-
-This separation keeps the transport-survival mechanisms isolated in the first three studies and introduces growth-detachment coupling only in the final Reynolds-dependent detachment analysis.
-
-## Requirements
-
-The code is written in Julia and uses only standard-library dependencies listed in `Project.toml`.
-
-A Julia version compatible with the project can be used through:
-
-```bash
-julia --project=.
-```
+The Stewart-informed groups are computed in `stewart_reference(Da)`
+(`scripts/common/PaperCommon.jl`) from the dimensional parameters of
+Stewart (1994): μ_max, Y, K_s, effective biomass density ρ_xφ_c, C_∞, the oxygen and antibiotic diffusivities
+in water and the quadratic detachment coefficient. Both Biot numbers are scaled
+with the biofilm nutrient diffusivity, so η = Bi_A/Bi_C = (D_A^f/D_C^f)^(2/3) is the
+ratio of external transfer coefficients and differs from the intrabiofilm
+ratio β = D_A^b/D_C^b. The outer length L_c = L0/(L0/L_c) converts Re into
+the velocity U = Re ν/L_c and the wall stress τ_w = ½ρU²C_f; it cancels in the
+normalised detachment law k_d = k_d,max min(1, σ/σ_ref)^q. See
+`REPRODUCIBILITY.md` for the supplementary campaigns.

@@ -64,7 +64,7 @@ summary_file = joinpath(OUTDIR, "test2_summary.csv")
 open(summary_file, "w") do io
     println(io,
         "tag,Bi,A0,Da,L0tilde,live_frac0,Tfinal,t_start," *
-        "Phi0,Phi_start,Phi_final,Phi_ratio_total,Phi_ratio_post,regime,L_final"
+        "Phi0,Phi_start,Phi_final,Phi_ratio_total,Phi_ratio_post,regime,L_final,phi_max"
     )
 end
 
@@ -135,7 +135,8 @@ for A0 in CFG.A_values
                     Phi_ratio_total, ",",
                     Phi_ratio_post, ",",
                     regime, ",",
-                    summary.L_final
+                    summary.L_final, ",",
+                    summary.max_live_fraction
                 )
             )
         end
